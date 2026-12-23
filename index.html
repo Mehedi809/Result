@@ -26,15 +26,35 @@ td.l{text-align:left}
 td input[type=number]{width:80px;text-align:center}
 tr.bad td{background:#fee2e2}
 tr.changed td{background:#fef9c3}
-.sheet-head{text-align:center;margin:8px 0}
-.sheet-head h2,.sheet-head p{margin:2px}
+/* ---------- রেজাল্ট শিট ---------- */
+.sheet{background:#fff;border:2px solid #14532d;outline:1px solid #b08d2a;outline-offset:-6px;border-radius:6px;padding:16px;margin-top:4px;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sheet-head{display:flex;align-items:center;justify-content:center;gap:16px;border-bottom:3px double #14532d;padding-bottom:10px}
+.sheet-head img{height:78px;width:auto}
+.sheet-head div{text-align:center}
+.sheet-head h2{margin:0;font-size:28px;color:#14532d}
+.sheet-head p{display:inline-block;margin:6px 0 0;padding:3px 18px;border-radius:20px;background:#14532d;color:#fff;font-size:15px}
+.info{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:12px 0}
+.info span{border:1px solid #b08d2a;background:#fdf8e7;border-radius:5px;padding:4px 14px}
+.sheet .tw{border-radius:0}
+.sheet th{background:#14532d;color:#fff;border-color:#14532d;font-weight:600}
+.sheet td{border-color:#b7c9bd}
+.sheet tbody tr:nth-child(even) td{background:#f1f7f3}
+.sheet td:first-child{font-weight:bold;color:#14532d}
+.sheet td.total{font-weight:bold;font-size:15px}
+.tag{display:inline-block;padding:1px 10px;border-radius:12px;white-space:nowrap;font-weight:600;background:#dcfce7;color:#14532d;border:1px solid #86c79a}
+.tag.no{background:#fee2e2;color:#991b1b;border-color:#f0a8a8}
+.signs{display:flex;justify-content:space-between;gap:20px;margin-top:48px;text-align:center;page-break-inside:avoid}
+.signs span{border-top:1px solid #111;min-width:170px;padding-top:4px}
 [hidden]{display:none!important}
 @media print{
   @page{size:A4 portrait;margin:10mm}
   body{background:#fff;font-size:12px}
   header,.bar,#msg{display:none}
   main{max-width:none;padding:0}
-  th,td{border-color:#333;padding:3px 5px}
+  th,td{padding:3px 5px}
+  .sheet{border:0;outline:0;padding:0;margin:0}
+  .sheet .tw{overflow:visible}
   thead{display:table-header-group}
   tr{page-break-inside:avoid}
 }
@@ -261,30 +281,51 @@ async function showResult() {
   const withMarks = data.results.filter(r => r.total !== null);
   const sectionHead = [7, 8, 9].includes(cls.numeric_value) ? 'ফলাফল' : 'শাখা';
 
+  const logo = el('img');
+  logo.src = 'logo.png';
+  logo.alt = '';
+  const titles = el('div');
+  titles.append(el('h2', 'হরিখালী উচ্চ বিদ্যালয়'), el('p', 'ভর্তি পরীক্ষার ফলাফল'));
   const head = el('div', null, 'sheet-head');
-  const secName = cls.numeric_value === 9 ? ', শাখা: ' + $('sec').selectedOptions[0].text : '';
-  head.append(el('h2', 'হরিখালী উচ্চ বিদ্যালয়'),
-    el('p', 'ভর্তি পরীক্ষার ফলাফল'),
-    el('p', 'শ্রেণি: ' + cls.name + secName + ' | মোট: ' + withMarks.length + ' জন'));
+  head.append(logo, titles);
 
   const { wrap, tbody } = makeTable(['রোল', 'Application ID', 'নাম',
     ...SUBJECTS.map(([, label]) => label), 'প্রাপ্ত নম্বর (100)', sectionHead]);
 
+  const tag = text => {
+    const td = el('td');
+    if (text) td.append(el('span', text, text === 'Not Selected' ? 'tag no' : 'tag'));
+    return td;
+  };
+  let selected = 0;
   withMarks.forEach(r => {
     const tr = el('tr');
     tr.append(el('td', r.rank ? r.rank : '-'), el('td', r.application_number), el('td', r.name_bangla || r.name_english, 'l'));
     if (r.is_absent) {
       const td = el('td', 'অনুপস্থিত');
       td.colSpan = 4;
-      tr.append(td, el('td', [6, 9].includes(cls.numeric_value) ? 'Not Selected' : ''));
+      tr.append(td, tag([6, 9].includes(cls.numeric_value) ? 'Not Selected' : ''));
     } else {
+      const place = placement(cls.numeric_value, r.rank, r);
+      if (place && place !== 'Not Selected') selected++;
       SUBJECTS.forEach(([key]) => tr.append(el('td', number(r[key]))));
-      tr.append(el('td', number(r.total)), el('td', placement(cls.numeric_value, r.rank, r)));
+      tr.append(el('td', number(r.total), 'total'), tag(place));
     }
     tbody.append(tr);
   });
 
-  $('out').append(head, wrap);
+  const info = el('div', null, 'info');
+  info.append(el('span', 'শ্রেণি: ' + cls.name));
+  if (cls.numeric_value === 9) info.append(el('span', 'শাখা: ' + $('sec').selectedOptions[0].text));
+  info.append(el('span', 'মোট পরীক্ষার্থী: ' + withMarks.length + ' জন'));
+  if (cls.numeric_value !== 10) info.append(el('span', 'নির্বাচিত: ' + selected + ' জন'));
+
+  const signs = el('div', null, 'signs');
+  signs.append(el('span', 'প্রস্তুতকারী'), el('span', 'পরীক্ষা কমিটি'), el('span', 'প্রধান শিক্ষক'));
+
+  const sheet = el('div', null, 'sheet');
+  sheet.append(head, info, wrap, signs);
+  $('out').append(sheet);
   $('printBtn').hidden = $('search').hidden = false;
   const missing = data.results.length - withMarks.length;
   say(missing ? missing + ' জনের নম্বর এখনো দেওয়া হয়নি, তাই শিটে নেই।' : '', missing ? 'err' : '');
