@@ -42,6 +42,9 @@ tr.changed td{background:#fef9c3}
 .sheet tbody tr:nth-child(even) td{background:#f1f7f3}
 .sheet td:first-child{font-weight:bold;color:#14532d}
 .sheet td.total{font-weight:bold;font-size:15px}
+.photo{width:42px;height:50px;border:1px solid #14532d;border-radius:4px;margin:0 auto;overflow:hidden;background:#eef2f0;
+  display:flex;align-items:center;justify-content:center;font-size:9px;color:#64748b}
+.photo img{width:100%;height:100%;object-fit:cover}
 .tag{display:inline-block;padding:1px 10px;border-radius:12px;white-space:nowrap;font-weight:600;background:#dcfce7;color:#14532d;border:1px solid #86c79a}
 .tag.no{background:#fee2e2;color:#991b1b;border-color:#f0a8a8}
 .signs{display:flex;justify-content:space-between;gap:20px;margin-top:48px;text-align:center;page-break-inside:avoid}
@@ -259,6 +262,37 @@ async function save() {
 }
 
 // ---------- রেজাল্ট শিট ----------
+// আবেদনের id => ছবির লিংক। না আনতে পারলেও শিট দেখাবে (ছবি ছাড়া)
+async function loadPhotos(query) {
+  const photos = new Map();
+  try {
+    const data = await request(API + '/admissions/forms/?limit=5000&' + query);
+    (data.results || data).forEach(a => {
+      if (!a.profile_picture) return;
+      // সার্ভার http লিংক দিলেও API_BASE (https) দিয়ে আনা হয়, নাহলে ব্রাউজার আটকে দেয়
+      const url = new URL(a.profile_picture, API);
+      photos.set(a.id, url.pathname.startsWith('/media/') ? new URL(url.pathname, API).href : url.href);
+    });
+  } catch (error) {
+    console.warn('ছবি আনা যায়নি', error);
+  }
+  return photos;
+}
+
+function photoCell(url) {
+  const box = el('div', url ? '' : 'ছবি নেই', 'photo');
+  if (url) {
+    const img = el('img');
+    img.alt = '';
+    img.onerror = () => box.replaceChildren('ছবি নেই');
+    img.src = url;
+    box.append(img);
+  }
+  const td = el('td');
+  td.append(box);
+  return td;
+}
+
 function placement(classNumber, rank, row) {
   if (classNumber === 6) {
     const section = window.CLASS6_SECTIONS.find(s => rank >= s.from && rank <= s.to);
@@ -276,7 +310,7 @@ function placement(classNumber, rank, row) {
 async function showResult() {
   const { cls, query } = scope();
   say('লোড হচ্ছে...');
-  const data = await request(API + '/admissions/merit/?' + query);
+  const [data, photos] = await Promise.all([request(API + '/admissions/merit/?' + query), loadPhotos(query)]);
   clearView();
   const withMarks = data.results.filter(r => r.total !== null);
   const sectionHead = [7, 8, 9].includes(cls.numeric_value) ? 'ফলাফল' : 'শাখা';
@@ -289,7 +323,7 @@ async function showResult() {
   const head = el('div', null, 'sheet-head');
   head.append(logo, titles);
 
-  const { wrap, tbody } = makeTable(['রোল', 'Application ID', 'নাম',
+  const { wrap, tbody } = makeTable(['রোল', 'ছবি', 'Application ID', 'নাম',
     ...SUBJECTS.map(([, label]) => label), 'প্রাপ্ত নম্বর (100)', sectionHead]);
 
   const tag = text => {
@@ -300,7 +334,7 @@ async function showResult() {
   let selected = 0;
   withMarks.forEach(r => {
     const tr = el('tr');
-    tr.append(el('td', r.rank ? r.rank : '-'), el('td', r.application_number), el('td', r.name_bangla || r.name_english, 'l'));
+    tr.append(el('td', r.rank ? r.rank : '-'), photoCell(photos.get(r.admission_id)), el('td', r.application_number), el('td', r.name_bangla || r.name_english, 'l'));
     if (r.is_absent) {
       const td = el('td', 'অনুপস্থিত');
       td.colSpan = 4;
@@ -347,10 +381,11 @@ function run(task) {
 $('entryBtn').onclick = run(async () => { if (confirmLeave()) await showEntry(); });
 $('resultBtn').onclick = run(async () => { if (confirmLeave()) await showResult(); });
 $('saveBtn').onclick = run(save);
-$('printBtn').onclick = () => {
+$('printBtn').onclick = async () => {
   // খোঁজার ফিল্টার থাকলেও প্রিন্টে সবাই থাকবে
   $('search').value = '';
   $('search').dispatchEvent(new Event('input'));
+  await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
   window.print();
 };
 $('search').addEventListener('input', () => {
