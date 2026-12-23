@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ভর্তি পরীক্ষা: নম্বর ও ফলাফল</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:'Noto Sans Bengali','Nirmala UI','SolaimanLipi',Arial,sans-serif;margin:0;background:#f4f6fa;color:#111827}
+header{background:#1e3a8a;color:#fff;text-align:center;padding:14px}
+header h1{margin:0;font-size:22px}
+main{max-width:1100px;margin:0 auto;padding:14px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;background:#fff;padding:12px;border-radius:8px;border:1px solid #e5e7eb}
+label{display:block;font-size:13px;color:#475569;margin-bottom:4px}
+select,input,button{font:inherit;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+button{cursor:pointer;background:#2563eb;border-color:#2563eb;color:#fff}
+button.alt{background:#fff;color:#1e3a8a}
+button:disabled{opacity:.5;cursor:default}
+#msg{margin:10px 0;white-space:pre-line}
+#msg.err{color:#b91c1c}#msg.ok{color:#15803d}
+.tw{overflow-x:auto;background:#fff;border-radius:8px}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:center}
+th{background:#e0e7ff}
+td.l{text-align:left}
+td input[type=number]{width:80px;text-align:center}
+tr.bad td{background:#fee2e2}
+tr.changed td{background:#fef9c3}
+.sheet-head{text-align:center;margin:8px 0}
+.sheet-head h2,.sheet-head p{margin:2px}
+[hidden]{display:none!important}
+@media print{
+  @page{size:A4 portrait;margin:10mm}
+  body{background:#fff;font-size:12px}
+  header,.bar,#msg{display:none}
+  main{max-width:none;padding:0}
+  th,td{border-color:#333;padding:3px 5px}
+  thead{display:table-header-group}
+  tr{page-break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<header><h1>হরিখালী উচ্চ বিদ্যালয়</h1><div>ভর্তি পরীক্ষা: নম্বর ও ফলাফল</div></header>
+<main>
+  <div class="bar">
+    <div><label for="cls">শ্রেণি</label><select id="cls"></select></div>
+    <div id="secBox" hidden><label for="sec">শাখা</label><select id="sec"></select></div>
+    <button id="entryBtn">নম্বর এন্ট্রি</button>
+    <button id="resultBtn" class="alt">রেজাল্ট শিট</button>
+    <button id="saveBtn" hidden>সেভ করুন</button>
+    <button id="printBtn" hidden>প্রিন্ট / PDF</button>
+    <input id="search" type="search" placeholder="নাম বা Application ID খুঁজুন" hidden>
+  </div>
+  <div id="msg"></div>
+  <div id="out"></div>
+</main>
+
+<script src="config.js"></script>
+<script>
+const API = (window.API_BASE || '').replace(/\/+$/, '');
+const MAX = { bangla: 30, english: 30, math: 40 };
+const SUBJECTS = [['bangla', 'বাংলা'], ['english', 'ইংরেজি'], ['math', 'গণিত']];
+const $ = id => document.getElementById(id);
+let classes = [];
+let entryRows = [];   // {data, tr, inputs, absent, total, changed}
+let busy = false;
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function say(text, type) {
+  $('msg').textContent = text || '';
+  $('msg').className = type || '';
+}
+
+async function request(url, options) {
+  const res = await fetch(url, options);
+  let body = null;
+  try { body = await res.json(); } catch (e) { /* JSON না হলে */ }
+  if (!res.ok) {
+    const error = new Error('সার্ভার error ' + res.status + (body ? ': ' + JSON.stringify(body) : ''));
+    error.body = body;
+    throw error;
+  }
+  return body;
+}
+
+// পাতা ভাগ করা (paginated) তালিকা হলে সব পাতা আনে
+async function getAll(path) {
+  let data = await request(API + path);
+  if (Array.isArray(data)) return data;
+  const all = [...data.results];
+  for (let page = 2; data.next; page++) {
+    data = await request(API + path + '?page=' + page);
+    all.push(...data.results);
+  }
+  return all;
+}
+
+function currentClass() {
+  return classes.find(c => String(c.id) === $('cls').value);
+}
+
+function scope() {
+  const cls = currentClass();
+  if (!cls) throw new Error('শ্রেণি বাছুন।');
+  let query = 'desired_class=' + cls.id;
+  if (cls.numeric_value === 9) {
+    if (!$('sec').value) throw new Error('নবম শ্রেণির জন্য শাখা বাছুন।');
+    query += '&section=' + $('sec').value;
+  }
+  return { cls, query };
+}
+
+function fill(select, placeholder, items) {
+  select.replaceChildren(new Option(placeholder, ''), ...items.map(i => new Option(i.name, i.id)));
+}
+
+function clearView() {
+  entryRows = [];
+  $('out').replaceChildren();
+  $('saveBtn').hidden = $('printBtn').hidden = $('search').hidden = true;
+  $('search').value = '';
+}
+
+function confirmLeave() {
+  return !entryRows.some(r => r.changed) || confirm('সেভ না করা নম্বর আছে। বাদ দেবেন?');
+}
+
+function makeTable(headings) {
+  const table = el('table'), thead = el('thead'), tr = el('tr'), tbody = el('tbody');
+  headings.forEach(h => tr.append(el('th', h)));
+  thead.append(tr);
+  table.append(thead, tbody);
+  const wrap = el('div', null, 'tw');
+  wrap.append(table);
+  return { wrap, tbody };
+}
+
+const number = v => (v === null || v === undefined || v === '') ? '' : String(Number(v));
+
+// ---------- নম্বর এন্ট্রি ----------
+async function showEntry() {
+  const { query } = scope();
+  say('লোড হচ্ছে...');
+  const data = await request(API + '/admissions/marks/?' + query);
+  clearView();
+  const { wrap, tbody } = makeTable(['Application ID', 'নাম',
+    ...SUBJECTS.map(([k, label]) => label + ' (' + MAX[k] + ')'), 'মোট (100)', 'অনুপস্থিত']);
+
+  entryRows = data.results.map(d => {
+    const row = { data: d, tr: el('tr'), inputs: {}, changed: false };
+    row.tr.append(el('td', d.application_number), el('td', d.name_bangla || d.name_english, 'l'));
+    SUBJECTS.forEach(([key]) => {
+      const input = el('input');
+      Object.assign(input, { type: 'number', min: 0, max: MAX[key], step: 'any', value: d.is_absent ? '' : number(d[key]) });
+      row.inputs[key] = input;
+      const td = el('td');
+      td.append(input);
+      row.tr.append(td);
+    });
+    row.total = el('td', number(d.total));
+    row.absent = el('input');
+    row.absent.type = 'checkbox';
+    row.absent.checked = !!d.is_absent;
+    const td = el('td');
+    td.append(row.absent);
+    row.tr.append(row.total, td);
+
+    const refresh = () => {
+      row.changed = true;
+      row.tr.className = 'changed';
+      SUBJECTS.forEach(([key]) => row.inputs[key].disabled = row.absent.checked);
+      row.total.textContent = row.absent.checked ? '0'
+        : number(SUBJECTS.reduce((sum, [key]) => sum + Number(row.inputs[key].value || 0), 0));
+    };
+    SUBJECTS.forEach(([key]) => {
+      row.inputs[key].disabled = row.absent.checked;
+      row.inputs[key].addEventListener('input', refresh);
+      // Enter চাপলে পরের ছাত্রের একই ঘরে যায়; মাউস স্ক্রলে নম্বর বদলায় না
+      row.inputs[key].addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        const next = entryRows[entryRows.indexOf(row) + 1];
+        if (next) next.inputs[key].focus();
+      });
+      row.inputs[key].addEventListener('wheel', e => e.target.blur());
+    });
+    row.absent.addEventListener('change', refresh);
+    tbody.append(row.tr);
+    return row;
+  });
+
+  $('out').append(wrap);
+  $('saveBtn').hidden = $('search').hidden = false;
+  say('মোট ' + data.count + ' জন।');
+}
+
+async function save() {
+  const changed = entryRows.filter(r => r.changed);
+  if (!changed.length) return say('কোনো পরিবর্তন নেই।');
+  const problems = [];
+  const marks = changed.map(row => {
+    row.tr.className = 'changed';
+    const item = { admission: row.data.admission_id, is_absent: row.absent.checked };
+    if (!item.is_absent) {
+      SUBJECTS.forEach(([key, label]) => {
+        const raw = row.inputs[key].value;
+        if (raw === '' || Number(raw) < 0 || Number(raw) > MAX[key]) {
+          row.tr.className = 'bad';
+          problems.push(row.data.application_number + ': ' + label + ' 0 থেকে ' + MAX[key] + ' এর মধ্যে দিন');
+        }
+        item[key] = raw;
+      });
+    }
+    return item;
+  });
+  if (problems.length) return say(problems.join('\n'), 'err');
+
+  say('সেভ হচ্ছে...');
+  try {
+    const result = await request(API + '/admissions/marks/bulk/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ marks })
+    });
+    changed.forEach(row => { row.changed = false; row.tr.className = ''; });
+    say(result.saved + ' জনের নম্বর সেভ হয়েছে।', 'ok');
+  } catch (error) {
+    const list = error.body && error.body.errors;
+    if (!list) throw error;
+    list.forEach(e => changed[e.row] && (changed[e.row].tr.className = 'bad'));
+    say('কিছুই সেভ হয়নি:\n' + list.map(e => (e.application_number || '') + ' ' + e.error).join('\n'), 'err');
+  }
+}
+
+// ---------- রেজাল্ট শিট ----------
+function placement(classNumber, rank, row) {
+  if (classNumber === 6) {
+    const section = window.CLASS6_SECTIONS.find(s => rank >= s.from && rank <= s.to);
+    return section ? section.name : '';
+  }
+  if (classNumber === 7 || classNumber === 8) return 'Selected';
+  return row.section || '';
+}
+
+async function showResult() {
+  const { cls, query } = scope();
+  say('লোড হচ্ছে...');
+  const data = await request(API + '/admissions/merit/?' + query);
+  clearView();
+  const withMarks = data.results.filter(r => r.total !== null);
+  const sectionHead = (cls.numeric_value === 7 || cls.numeric_value === 8) ? 'ফলাফল' : 'শাখা';
+
+  const head = el('div', null, 'sheet-head');
+  const secName = cls.numeric_value === 9 ? ', শাখা: ' + $('sec').selectedOptions[0].text : '';
+  head.append(el('h2', 'হরিখালী উচ্চ বিদ্যালয়'),
+    el('p', 'ভর্তি পরীক্ষার ফলাফল'),
+    el('p', 'শ্রেণি: ' + cls.name + secName + ' | মোট: ' + withMarks.length + ' জন'));
+
+  const { wrap, tbody } = makeTable(['মেধাক্রম', 'Application ID', 'নাম',
+    ...SUBJECTS.map(([, label]) => label), 'প্রাপ্ত নম্বর (100)', sectionHead]);
+
+  withMarks.forEach(r => {
+    const tr = el('tr');
+    tr.append(el('td', r.rank ? r.rank : '-'), el('td', r.application_number), el('td', r.name_bangla || r.name_english, 'l'));
+    if (r.is_absent) {
+      const td = el('td', 'অনুপস্থিত');
+      td.colSpan = 4;
+      tr.append(td, el('td', ''));
+    } else {
+      SUBJECTS.forEach(([key]) => tr.append(el('td', number(r[key]))));
+      tr.append(el('td', number(r.total)), el('td', placement(cls.numeric_value, r.rank, r)));
+    }
+    tbody.append(tr);
+  });
+
+  $('out').append(head, wrap);
+  $('printBtn').hidden = $('search').hidden = false;
+  const missing = data.results.length - withMarks.length;
+  say(missing ? missing + ' জনের নম্বর এখনো দেওয়া হয়নি, তাই শিটে নেই।' : '', missing ? 'err' : '');
+}
+
+// ---------- বাটন ----------
+function run(task) {
+  return async () => {
+    if (busy) return;
+    busy = true;
+    document.querySelectorAll('button').forEach(b => b.disabled = true);
+    try { await task(); }
+    catch (error) { say(error.message, 'err'); }
+    busy = false;
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  };
+}
+
+$('entryBtn').onclick = run(async () => { if (confirmLeave()) await showEntry(); });
+$('resultBtn').onclick = run(async () => { if (confirmLeave()) await showResult(); });
+$('saveBtn').onclick = run(save);
+$('printBtn').onclick = () => {
+  // খোঁজার ফিল্টার থাকলেও প্রিন্টে সবাই থাকবে
+  $('search').value = '';
+  $('search').dispatchEvent(new Event('input'));
+  window.print();
+};
+$('search').addEventListener('input', () => {
+  const text = $('search').value.trim().toLowerCase();
+  document.querySelectorAll('#out tbody tr').forEach(tr => tr.hidden = !tr.textContent.toLowerCase().includes(text));
+});
+$('cls').onchange = () => {
+  clearView();
+  say('');
+  $('sec').value = '';
+  const cls = currentClass();
+  $('secBox').hidden = !(cls && cls.numeric_value === 9);
+};
+$('sec').onchange = () => { clearView(); say(''); };
+window.addEventListener('beforeunload', e => { if (entryRows.some(r => r.changed)) e.preventDefault(); });
+
+run(async () => {
+  if (!API) throw new Error('config.js ফাইলে API_BASE (মূল সার্ভারের ঠিকানা) দিন।');
+  say('লোড হচ্ছে...');
+  const [classList, sectionList] = await Promise.all([
+    getAll('/academic_mm_class_and_section/classes/'),
+    getAll('/academic_mm_class_and_section/sections/')
+  ]);
+  classes = classList.filter(c => c.numeric_value >= 6 && c.numeric_value <= 10);
+  fill($('cls'), 'শ্রেণি বাছুন', classes);
+  fill($('sec'), 'শাখা বাছুন', sectionList);
+  say('');
+})();
+</script>
+</body>
+</html>
