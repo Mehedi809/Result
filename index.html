@@ -262,6 +262,15 @@ async function save() {
 }
 
 // ---------- রেজাল্ট শিট ----------
+// মেধাক্রম: মোট নম্বর বেশি আগে; সমান হলে Application ID যার আগে সে ওপরে। অনুপস্থিতরা শেষে, রোল ছাড়া।
+function ranked(rows) {
+  const sorted = [...rows].sort((a, b) =>
+    (a.is_absent - b.is_absent)
+    || (a.is_absent ? 0 : Number(b.total) - Number(a.total))
+    || String(a.application_number).localeCompare(String(b.application_number), 'en', { numeric: true }));
+  return sorted.map((r, i) => ({ ...r, rank: r.is_absent ? null : i + 1 }));
+}
+
 // আবেদনের id => ছবির লিংক। না আনতে পারলেও শিট দেখাবে (ছবি ছাড়া)
 async function loadPhotos(query) {
   const photos = new Map();
@@ -312,7 +321,7 @@ async function showResult() {
   say('লোড হচ্ছে...');
   const [data, photos] = await Promise.all([request(API + '/admissions/merit/?' + query), loadPhotos(query)]);
   clearView();
-  const withMarks = data.results.filter(r => r.total !== null);
+  const withMarks = ranked(data.results.filter(r => r.total !== null));
   const sectionHead = [7, 8, 9].includes(cls.numeric_value) ? 'ফলাফল' : 'শাখা';
 
   const logo = el('img');
