@@ -242,9 +242,14 @@ async function save() {
 function placement(classNumber, rank, row) {
   if (classNumber === 6) {
     const section = window.CLASS6_SECTIONS.find(s => rank >= s.from && rank <= s.to);
-    return section ? section.name : '';
+    return section ? section.name : 'Not Selected';
   }
   if (classNumber === 7 || classNumber === 8) return 'Selected';
+  if (classNumber === 9) {
+    const name = (row.section || '').trim();
+    const seats = window.CLASS9_SEATS[name] || window.CLASS9_OTHER_SEATS;
+    return rank <= seats ? 'Selected' : 'Not Selected';
+  }
   return row.section || '';
 }
 
@@ -254,7 +259,7 @@ async function showResult() {
   const data = await request(API + '/admissions/merit/?' + query);
   clearView();
   const withMarks = data.results.filter(r => r.total !== null);
-  const sectionHead = (cls.numeric_value === 7 || cls.numeric_value === 8) ? 'ফলাফল' : 'শাখা';
+  const sectionHead = [7, 8, 9].includes(cls.numeric_value) ? 'ফলাফল' : 'শাখা';
 
   const head = el('div', null, 'sheet-head');
   const secName = cls.numeric_value === 9 ? ', শাখা: ' + $('sec').selectedOptions[0].text : '';
@@ -262,7 +267,7 @@ async function showResult() {
     el('p', 'ভর্তি পরীক্ষার ফলাফল'),
     el('p', 'শ্রেণি: ' + cls.name + secName + ' | মোট: ' + withMarks.length + ' জন'));
 
-  const { wrap, tbody } = makeTable(['মেধাক্রম', 'Application ID', 'নাম',
+  const { wrap, tbody } = makeTable(['রোল', 'Application ID', 'নাম',
     ...SUBJECTS.map(([, label]) => label), 'প্রাপ্ত নম্বর (100)', sectionHead]);
 
   withMarks.forEach(r => {
@@ -271,7 +276,7 @@ async function showResult() {
     if (r.is_absent) {
       const td = el('td', 'অনুপস্থিত');
       td.colSpan = 4;
-      tr.append(td, el('td', ''));
+      tr.append(td, el('td', [6, 9].includes(cls.numeric_value) ? 'Not Selected' : ''));
     } else {
       SUBJECTS.forEach(([key]) => tr.append(el('td', number(r[key]))));
       tr.append(el('td', number(r.total)), el('td', placement(cls.numeric_value, r.rank, r)));
